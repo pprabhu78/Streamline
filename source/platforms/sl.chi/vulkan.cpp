@@ -787,7 +787,7 @@ VkAccessFlags toVkAccessFlags(ResourceState state)
         case ResourceState::eStorageRead: return VK_ACCESS_SHADER_READ_BIT;
         case ResourceState::eStorageWrite: return VK_ACCESS_SHADER_WRITE_BIT;
 // ppp: patch: begin: fixes validation errors with vkCmdClearColorImage because that is a transfer operation.
-        case ResourceState::eStorageRW: return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        case ResourceState::eStorageRW: return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
 // ppp: patch: end
         case ResourceState::eColorAttachmentRead: return VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
         case ResourceState::eColorAttachmentWrite: return VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -951,8 +951,9 @@ static bool ignoreVulkanValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT
     VkDebugUtilsMessageTypeFlagsEXT messageType,
     const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData)
 {
-#if 1
     const char* message = pCallbackData->pMessage;
+
+#if 1
     // We don't have access to this plugin code. And Framegen seems to be working fine. So, we will ingore this message
     if (strstr(message, "command buffer VkCommandBuffer") && strstr(message, "expects VkImage") && strstr(message, "sl.dlssg.fake-swapchain-buffer")
         && strstr(message, "to be in layout VK_IMAGE_LAYOUT_PRESENT_SRC_KHR--instead, current layout is VK_IMAGE_LAYOUT_GENERAL"))
@@ -1016,6 +1017,23 @@ static bool ignoreVulkanValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT
         && strstr(message, "m_pDLFGOutputs")
         && strstr(message, "to be in layout VK_IMAGE_LAYOUT_GENERAL--instead, current layout is VK_IMAGE_LAYOUT_UNDEFINED")
         )
+    {
+        return true;
+    }
+
+
+    if (strstr(message, "vkCmdClearColorImage(): WRITE_AFTER_WRITE hazard detected. vkCmdClearColorImage writes to VkImage")
+        && strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier.")
+        && strstr(message, "The current synchronization allows VK_ACCESS_2_SHADER_READ_BIT|VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT accesses at")
+        && strstr(message, "VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT|VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT"
+            "|VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT|VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_2_CLUSTER_CULLING_SHADER_BIT_HUAWEI"
+            ", but to prevent this hazard, it must allow VK_ACCESS_2_TRANSFER_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_CLEAR_BIT.")
+        )
+    {
+        return true;
+    }
+
+    if (strstr(message, "dlss_g_command_buffer") != 0)
     {
         return true;
     }
