@@ -28,17 +28,20 @@ namespace sl
 namespace security
 {
 
+//ppp: patch: begin
+// Turn off signing for now
 HMODULE loadLibrary(const wchar_t* path)
 {
     HMODULE mod = {};
 #ifdef SL_PRODUCTION
-    if (verifyEmbeddedSignature(path))
+    //if (verifyEmbeddedSignature(path))
 #endif
     {
         mod = LoadLibraryW(path);
     }
     return mod;
 }
+//ppp: patch: end
 
 }
 }

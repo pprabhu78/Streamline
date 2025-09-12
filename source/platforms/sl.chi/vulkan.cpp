@@ -1040,6 +1040,13 @@ static bool ignoreVulkanValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT
 
 #endif
 
+    // This is a false positive. See: https://app.assembla.com/spaces/rsi-visual-systems/tickets/6619-nxt--validation-errors-loading-high-res-crt-tiles/details
+#if 1
+    if (strstr(pCallbackData->pMessage, "PageTexture"))
+    {
+        return true;
+    }
+#endif
 
     return false;
 }

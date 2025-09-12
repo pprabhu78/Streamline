@@ -456,3 +456,7 @@ IF "%include_source%"=="True" (
     )
 
 )
+:: ppp: patch: begin 
+:: we have committed some files to _sdk, so make sure to get them again after the above code deletes the _sdk folder
+git checkout -- ./_sdk
+:: ppp: patch: end
