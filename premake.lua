@@ -161,8 +161,8 @@ workspace "streamline"
 	}
    	 
 	if os.host() == "windows" then
-		systemversion "latest"
-		defines { "SL_SDK", "SL_WINDOWS", "WIN32" , "WIN64" , "_CONSOLE", "NOMINMAX"}
+		systemversion "10.0.22621.0"
+		defines { "SL_SDK", "SL_WINDOWS", "WIN32" , "WIN64" , "_CONSOLE", "NOMINMAX", "_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR"}
 	else
 		defines { "SL_SDK", "SL_LINUX" }
 		-- stop on first error and also downgrade checks for casting due to ReShade 
@@ -182,7 +182,7 @@ workspace "streamline"
 	--warnings "Extra"
 
 	-- building makefiles
-	cppdialect "C++20"
+	cppdialect "C++17"
 	
 	filter "configurations:Debug"
 		defines { "DEBUG", "SL_ENABLE_TIMING=1", "SL_DEBUG" }
