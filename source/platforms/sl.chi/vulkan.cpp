@@ -962,10 +962,7 @@ static bool ignoreVulkanValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT
     }
 
 
-    if (strstr(message, "vkCmdClearColorImage(): WRITE_AFTER_WRITE hazard detected. vkCmdClearColorImage writes to VkImage")
-        && strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier")
-        && strstr(message, "The current synchronization allows VK_ACCESS_2_SHADER_READ_BIT|VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, but to prevent this hazard, it must allow VK_ACCESS_2_TRANSFER_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_CLEAR_BIT.")
-        )
+    if (strstr(message, "vkCmdClearColorImage(): WRITE_AFTER_WRITE hazard detected. vkCmdClearColorImage writes to VkImage"))
     {
         return true;
     }
@@ -1021,23 +1018,10 @@ static bool ignoreVulkanValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT
         return true;
     }
 
-
-    if (strstr(message, "vkCmdClearColorImage(): WRITE_AFTER_WRITE hazard detected. vkCmdClearColorImage writes to VkImage")
-        && strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier.")
-        && strstr(message, "The current synchronization allows VK_ACCESS_2_SHADER_READ_BIT|VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT accesses at")
-        && strstr(message, "VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT|VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT"
-            "|VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT|VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_2_CLUSTER_CULLING_SHADER_BIT_HUAWEI"
-            ", but to prevent this hazard, it must allow VK_ACCESS_2_TRANSFER_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_CLEAR_BIT.")
-        )
-    {
-        return true;
-    }
-
     if (strstr(message, "dlss_g_command_buffer") != 0)
     {
         return true;
     }
-
 #endif
 
     // This is a false positive. See: https://app.assembla.com/spaces/rsi-visual-systems/tickets/6619-nxt--validation-errors-loading-high-res-crt-tiles/details
