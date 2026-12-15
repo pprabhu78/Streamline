@@ -180,17 +180,15 @@ workspace "streamline"
 		architecture "arm64"
 	filter{}
 
-	-- when building any visual studio project
-	filter {"system:windows", "action:vs*"}
-		flags { "MultiProcessorCompile", "NoMinimalRebuild"}
-		
-	flags { "FatalWarnings" }
-	-- Enable additional warnings: https://premake.github.io/docs/warnings
-	--warnings "Extra"
+	-- Match nxgGfx on VS 2026. Older Visual Studio generators used /std:c++latest.
+	filter { "system:windows", "action:vs*" }
+		multiprocessorcompile "On"
+		minimalrebuild "Off"
+		fatalwarnings { "All" }
+		cppdialect "C++latest"
+	filter "action:vs2026"
+		cppdialect "C++23"
 
-	-- building makefiles
-	cppdialect "C++20"
-	
 	filter "configurations:Debug"
 		defines { "DEBUG", "SL_ENABLE_TIMING=1", "SL_ENABLE_PROFILING=1", "SL_DEBUG" }
 		if _OPTIONS["use-debug-runtime"] then
@@ -204,12 +202,12 @@ workspace "streamline"
 	filter "configurations:Develop"
 		defines { "NDEBUG","SL_ENABLE_TIMING=0","SL_ENABLE_PROFILING=0", "SL_DEVELOP" }
 		optimize "On"
-		flags { "LinkTimeOptimization" }
+		linktimeoptimization "On"
 
 	filter "configurations:Production"
 		defines { "NDEBUG","SL_ENABLE_TIMING=0","SL_ENABLE_PROFILING=0","SL_PRODUCTION" }
 		optimize "On"
-		flags { "LinkTimeOptimization" }
+		linktimeoptimization "On"
 
 	filter { "files:**.hlsl" }
 		buildmessage 'Compiling shader %{file.relpath} to DXBC/SPIRV with slang'

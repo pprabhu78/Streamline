@@ -1,7 +1,15 @@
 @echo off
 setlocal
 
-if exist .\_project\vs2022\streamline.sln (
+if exist .\_project\vs2026\streamline.slnx (
+    rem Use the VS 2026 C++ tools from either Visual Studio or Build Tools.
+    for /f "usebackq delims=" %%i in (`.\tools\vswhere.exe -products * -version [18^,19^) -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do (
+        set "VS_PATH=%%i"
+        goto :found_vs
+    )
+    echo Visual Studio 2026 C++ tools not found.
+    exit /b 1
+) else if exist .\_project\vs2022\streamline.sln (
     rem find VS 2022
     for /f "usebackq tokens=1* delims=: " %%i in (`.\tools\vswhere.exe -version [17^,18^) -requires Microsoft.VisualStudio.Workload.NativeDesktop`) do (
         if /i "%%i"=="installationPath" (
@@ -120,7 +128,9 @@ exit /b 1
 
 :SetVSEnvFinished
 
-if exist .\_project\vs2022\streamline.sln (
+if exist .\_project\vs2026\streamline.slnx (
+    msbuild .\_project\vs2026\streamline.slnx /m /t:%bld% /property:Configuration=%cfg% /property:Platform=%platform%
+) else if exist .\_project\vs2022\streamline.sln (
     msbuild .\_project\vs2022\streamline.sln /m /t:%bld% /property:Configuration=%cfg% /property:Platform=%platform%
 ) else if exist .\_project\vs2019\streamline.sln (
     msbuild .\_project\vs2019\streamline.sln /m /t:%bld% /property:Configuration=%cfg% /property:Platform=%platform%

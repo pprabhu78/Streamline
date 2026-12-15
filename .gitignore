@@ -8,4 +8,3 @@ mr.bat
 fb.bat
 .vs/
 **/*.aps
-tools/premake5/**

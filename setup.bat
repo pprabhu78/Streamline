@@ -10,6 +10,11 @@ IF NOT "%1"=="" (
         SHIFT
         GOTO :loop
     )
+    IF "%1"=="vs2026" (
+        SET cfg=vs2026
+        SHIFT
+        GOTO :loop
+    )
     IF "%1"=="vs2022" (
         SET cfg=vs2022
         SHIFT
@@ -45,7 +50,9 @@ IF NOT "%1"=="" (
 )
 
 IF "%cfg%"=="" (
-    IF exist .\_project\vs2022\streamline.sln (
+    IF exist .\_project\vs2026\streamline.slnx (
+        SET cfg=vs2026
+    ) ELSE IF exist .\_project\vs2022\streamline.sln (
         SET cfg=vs2022
     ) ELSE IF exist .\_project\vs2019\streamline.sln (
         SET cfg=vs2019
@@ -55,5 +62,6 @@ IF "%cfg%"=="" (
 )
 
 echo Creating project files for %cfg%
-call .\tools\packman\packman.cmd pull -p %packman_platform% project.xml
+call .\tools\packman\packman.cmd pull -p %packman_platform% project.xml || exit /b 1
+rem Git LFS supplies Premake 5.0.0 for VS 2026. Packman supplies the other dependencies.
 call .\tools\premake5\premake5.exe %cfg% --file=.\premake.lua %premake_args%
