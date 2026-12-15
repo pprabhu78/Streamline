@@ -2,7 +2,7 @@
 Streamline - Manual Hooking
 =======================
 
-Version 2.9.0
+Version 2.14.16
 =======
 
 The automated global hooking is a great way to quickly enable SL features in any application. However, this can lead to unnecessary overhead caused by the entire API redirection through SL proxies and problems with tools and 3rd party libraries which do not expect to receive SL proxies as inputs.
@@ -74,6 +74,18 @@ enum class FunctionHookID : uint32_t
     eMaxNum
 };
 ```
+
+> **WARNING:** Present invocation requirement in manual hooking
+>
+> When `PreferenceFlag::eUseManualHooking` is set, you must ensure the common plugin’s `presentCommon()` function is called every frame. Failing to invoke `presentCommon()` will lead to incorrect behavior and memory growth (especially across swapchain resizes).
+>
+> - Verification: set a breakpoint in the common plugin’s `presentCommon()` function. It should be hit consistently every frame. During window resize, confirm that it executes around the transition.
+
+> **If `presentCommon()` is not called:**
+> - Verify Streamline is initialized and enabled before any rendering begins.
+> - Route your frame presentation path to invoke the common plugin’s `presentCommon()` exactly once per frame. In manual hooking, the recommended approach is to call `slUpgradeInterface` immediately after creating the frame presentation interface (e.g., the swapchain on DirectX), so Streamline can integrate with your presentation path and invoke `presentCommon()`.
+> - If you have multiple presentation code paths (alternate backends/window modes), unify or fan-in so all active paths invoke `presentCommon()`.
+> - Re-run with a breakpoint in `presentCommon()` to confirm it executes every frame and around window resizes.
 
 ### 3.0 INITIALIZATION AND SHUTDOWN
 
@@ -451,6 +463,9 @@ else
     VkPhysicalDeviceVulkan13Features features13 = sl::getVkPhysicalDeviceVulkan13Features(reqs.numFeatures13, reqs.features13);
 }
 ```
+
+> **NOTE:**
+> If the host application intends to view names of SL and NGX feature resources (e.g. DLSS textures and buffers) and SL and NGX profiling markers in tools such as Nsight, enable the `VK_EXT_debug_utils` instance extension on its `VkInstance` (in addition to the extensions reported by `slGetFeatureRequirements`).
 
 Now that you have the information about the additional extensions, features and queues required by SL feature(s) you can proceed to create Vulkan instance and device. For more details please check out the [implementation](../source/core/sl.interposer/vulkan/wrapper.cpp).
 
