@@ -1,4 +1,15 @@
 <project toolsVersion="6.21">
+  <!-- ppp: patch: begin -->
+  <!--
+    Clarification for 101b3e6. setup.bat runs Premake to generate the Visual
+    Studio solution and projects from premake.lua. NVIDIA pinned Premake
+    5.0.0-beta1, which lacks VS 2026 and C++23 support. We could not verify
+    a compatible version on the public Packman server, so the fork ships
+    official Premake 5.0.0 in tools/premake5 via Git LFS.
+    Leave Premake out of this list when merging upstream. Packman would
+    otherwise try to create a junction at the same path.
+  -->
+  <!-- ppp: patch: end -->
   <dependency name="VulkanSDK" linkPath="external/vulkan">
     <package name="VulkanSDK" version="1.3.231.1-ext-windows-x86_64" platforms="windows-*"/>
   </dependency>

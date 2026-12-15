@@ -8,3 +8,6 @@ mr.bat
 fb.bat
 .vs/
 **/*.aps
+# ppp: patch: begin
+# Keep tools/premake5/ tracked. Git LFS supplies the VS 2026 generator.
+# ppp: patch: end

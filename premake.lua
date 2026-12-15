@@ -171,8 +171,10 @@ workspace "streamline"
 		EXTERNAL .. "vulkan/Include"
 	}
    	 
+	-- ppp: patch: begin
 	systemversion "10.0.22621.0"
 	defines { "SL_SDK", "WIN32" , "WIN64" , "_CONSOLE", "NOMINMAX", "_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR"}
+	-- ppp: patch: end
 
 	filter "platforms:x64"
 		architecture "x64"
@@ -180,6 +182,7 @@ workspace "streamline"
 		architecture "arm64"
 	filter{}
 
+	-- ppp: patch: begin
 	-- Match nxgGfx on VS 2026. Older Visual Studio generators used /std:c++latest.
 	filter { "system:windows", "action:vs*" }
 		multiprocessorcompile "On"
@@ -188,6 +191,7 @@ workspace "streamline"
 		cppdialect "C++latest"
 	filter "action:vs2026"
 		cppdialect "C++23"
+	-- ppp: patch: end
 
 	filter "configurations:Debug"
 		defines { "DEBUG", "SL_ENABLE_TIMING=1", "SL_ENABLE_PROFILING=1", "SL_DEBUG" }
@@ -202,12 +206,16 @@ workspace "streamline"
 	filter "configurations:Develop"
 		defines { "NDEBUG","SL_ENABLE_TIMING=0","SL_ENABLE_PROFILING=0", "SL_DEVELOP" }
 		optimize "On"
+		-- ppp: patch: begin
 		linktimeoptimization "On"
+		-- ppp: patch: end
 
 	filter "configurations:Production"
 		defines { "NDEBUG","SL_ENABLE_TIMING=0","SL_ENABLE_PROFILING=0","SL_PRODUCTION" }
 		optimize "On"
+		-- ppp: patch: begin
 		linktimeoptimization "On"
+		-- ppp: patch: end
 
 	filter { "files:**.hlsl" }
 		buildmessage 'Compiling shader %{file.relpath} to DXBC/SPIRV with slang'
