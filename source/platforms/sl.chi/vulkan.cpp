@@ -221,7 +221,12 @@ class CommandListContextVK : public ICommandListContext
 
     ICompute* m_compute = {};
     VkQueue m_cmdQueue;
-    VkSemaphore m_presentSemaphore{};
+    // ppp: patch: begin
+    // Presentation can still be waiting after the command buffer has finished.
+    // Reuse a semaphore only after reacquiring its image and waiting on acquisition.
+    VkSwapchainKHR m_presentSwapchain{};
+    std::vector<VkSemaphore> m_presentSemaphores;
+    // ppp: patch: end
     std::vector<VkSemaphore> m_acquireSemaphore{};  // binary semaphore correspondng to each swapchain buffer passed to swapchain-acquisition VK API.
     std::vector<VkFence> m_acquireFence{}; // Host-side (CPU) fence correspondng to each swapchain buffer passed to swapchain-acquisition to be able to do CPU wait.
     uint32_t m_acquireIndex{}; // indexes into m_acquireSemaphore and m_acquireFence list.
@@ -233,7 +238,9 @@ class CommandListContextVK : public ICommandListContext
     uint32_t m_index = 0;
     uint32_t m_lastIndex = UINT_MAX;
     uint32_t m_bufferCount = 0;
-    uint32_t m_bufferToPresent = 0;
+    // ppp: patch: begin
+    uint32_t m_bufferToPresent = UINT32_MAX;
+    // ppp: patch: end
     std::wstring m_name;
     VkDevice m_device = {};
     std::mutex m_mtxQueueList;
@@ -271,11 +278,10 @@ public:
         createInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         createInfo.pNext = {};
         createInfo.flags = 0;
-        VK_CHECK_RV(m_ddt.CreateSemaphore(dev, &createInfo, NULL, &m_presentSemaphore));
+        // ppp: patch: begin
+        // Defer present semaphore creation until the real swapchain is available.
         sl::Resource r{};
-        r.type = (ResourceType)ResourceType::eFence;
-        r.native = m_presentSemaphore;
-        m_compute->setDebugName(&r, (std::string(debugName) + ".present-semaphore").c_str());
+        // ppp: patch: end
 
         VkFenceCreateInfo fenceCreateinfo = {};
         fenceCreateinfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
@@ -349,7 +355,9 @@ public:
             m_ddt.DestroySemaphore(m_device, m_acquireSemaphore[i], nullptr);
         }
 
-        m_ddt.DestroySemaphore(m_device, m_presentSemaphore, nullptr);
+        // ppp: patch: begin
+        destroyPresentSemaphores();
+        // ppp: patch: end
 
         m_fenceValue.clear();
         m_fence.clear();
@@ -491,6 +499,14 @@ public:
             return false;
         }
 
+        // ppp: patch: begin
+        if (info && info->signalPresentSemaphore && m_bufferToPresent >= m_presentSemaphores.size())
+        {
+            SL_LOG_ERROR("Cannot signal a present semaphore without an acquired image");
+            return false;
+        }
+        // ppp: patch: end
+
         // Helps with crash dumps if we lose device below by allowing correct execution of the begin/end command buffer logic
         m_cmdListIsRecording = false;
 
@@ -515,7 +531,9 @@ public:
             waitValues.insert(waitValues.end(), info->waitValues.begin(), info->waitValues.end());
             if (info->signalPresentSemaphore)
             {
-                signalSemaphores.insert(signalSemaphores.end(), m_presentSemaphore);
+                // ppp: patch: begin
+                signalSemaphores.push_back(m_presentSemaphores[m_bufferToPresent]);
+                // ppp: patch: end
                 signalValues.insert(signalValues.end(), kBinarySemaphoreValue); // Must provide value although this is binary semaphore
             }
         }
@@ -759,18 +777,88 @@ public:
         return WaitStatus::eNoTimeout;
     }
 
+    // ppp: patch: begin
+    void destroyPresentSemaphores()
+    {
+        for (auto semaphore : m_presentSemaphores)
+        {
+            m_ddt.DestroySemaphore(m_device, semaphore, nullptr);
+        }
+        m_presentSemaphores.clear();
+        m_presentSwapchain = VK_NULL_HANDLE;
+    }
+    // ppp: patch: end
+
+    // ppp: patch: begin
+    int createPresentSemaphores(VkSwapchainKHR swapchain)
+    {
+        // The real swapchain is first available at acquisition. Its image count
+        // can differ from both minImageCount and the command context's buffer count.
+        int res{};
+        uint32_t imageCount{};
+        VK_CHECK_RE(res, m_ddt.GetSwapchainImagesKHR(m_device, swapchain, &imageCount, nullptr));
+
+        if (m_presentSwapchain)
+        {
+            // Only drain the old queue if this context survives swapchain recreation.
+            VK_CHECK_RE(res, m_ddt.QueueWaitIdle(m_cmdQueue));
+            destroyPresentSemaphores();
+        }
+
+        const auto name = extra::utf16ToUtf8(m_name.c_str());
+        const VkSemaphoreCreateInfo createInfo{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+        m_presentSemaphores.reserve(imageCount);
+        for (uint32_t i = 0; i < imageCount; i++)
+        {
+            VkSemaphore semaphore{};
+            res = m_ddt.CreateSemaphore(m_device, &createInfo, nullptr, &semaphore);
+            if (res != VK_SUCCESS)
+            {
+                SL_LOG_ERROR("Failed to create present semaphore %u - error %d", i, res);
+                destroyPresentSemaphores();
+                return res;
+            }
+            m_presentSemaphores.push_back(semaphore);
+            sl::Resource r{ ResourceType::eFence, semaphore };
+            m_compute->setDebugName(&r, (name + ".present-semaphore." + std::to_string(i)).c_str());
+        }
+        m_presentSwapchain = swapchain;
+        SL_LOG_INFO("Created %u present semaphores for %s, one per swapchain image", imageCount, name.c_str());
+        return VK_SUCCESS;
+    }
+    // ppp: patch: end
+
     int acquireNextBufferIndex(SwapChain chain, uint32_t& bufferIndex, Fence* waitSemaphore)
     {
         SwapChainVk* sc = (SwapChainVk*)chain;
         const uint64_t timeout = 2000000000; // 2 seconds
         bufferIndex = UINT32_MAX;
+        // ppp: patch: begin
+        m_bufferToPresent = UINT32_MAX;
+        const auto swapchain = (VkSwapchainKHR)sc->native;
+        if (swapchain != m_presentSwapchain)
+        {
+            const int result = createPresentSemaphores(swapchain);
+            if (result != VK_SUCCESS)
+            {
+                return result;
+            }
+        }
+        // ppp: patch: end
         // With VK it is important to always return the "error" code
         int res{};
         m_acquireIndex = (m_acquireIndex + 1) % m_bufferCount;
         // CPU wait not possible with binary semaphores, hence needing corresponding host fence.
         VK_CHECK_RE(res, m_ddt.WaitForFences(m_device, 1, &m_acquireFence[m_acquireIndex], VK_TRUE, timeout));
-        VK_CHECK_RE(res, m_ddt.ResetFences(m_device, 1, &m_acquireFence[m_acquireIndex]));
-        VK_CHECK_RE(res, m_ddt.AcquireNextImageKHR(m_device, (VkSwapchainKHR)sc->native, timeout, m_acquireSemaphore[m_acquireIndex], nullptr, &bufferIndex));
+        // ppp: patch: begin
+        if (res != VK_SUCCESS) return res;
+
+        // A timeout has no valid image index and no follow-up submit to signal the fence.
+        VK_CHECK_RE(res, m_ddt.AcquireNextImageKHR(m_device, swapchain, timeout, m_acquireSemaphore[m_acquireIndex], nullptr, &bufferIndex));
+        if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) return res;
+        int resetResult{};
+        VK_CHECK_RE(resetResult, m_ddt.ResetFences(m_device, 1, &m_acquireFence[m_acquireIndex]));
+        // ppp: patch: end
         m_bufferToPresent = bufferIndex;
         if (waitSemaphore)
         {
@@ -783,6 +871,13 @@ public:
     {
         SwapChainVk* sc = (SwapChainVk*)chain;
         auto swapChain = (VkSwapchainKHR)sc->native;
+        // ppp: patch: begin
+        if (swapChain != m_presentSwapchain || m_bufferToPresent >= m_presentSemaphores.size())
+        {
+            SL_LOG_ERROR("Cannot present without an image acquired from this swapchain");
+            return VK_ERROR_OUT_OF_DATE_KHR;
+        }
+        // ppp: patch: end
         const uint32_t SwapchainCount = 1;
 
         // No present-id is chained here: SL does not use VK_KHR_present_wait, and LL2 frame
@@ -794,7 +889,9 @@ public:
             params,
             // Cannot wait here on present semaphore (however acquires next image has to wait before doing a copy to back buffer)
             1,
-            &m_presentSemaphore,
+            // ppp: patch: begin
+            &m_presentSemaphores[m_bufferToPresent],
+            // ppp: patch: end
             SwapchainCount,
             &swapChain,
             &m_bufferToPresent, nullptr
@@ -919,9 +1016,10 @@ VkAccessFlags toVkAccessFlags(ResourceState state)
         case ResourceState::eTextureRead: return VK_ACCESS_SHADER_READ_BIT;
         case ResourceState::eStorageRead: return VK_ACCESS_SHADER_READ_BIT;
         case ResourceState::eStorageWrite: return VK_ACCESS_SHADER_WRITE_BIT;
-// ppp: patch: begin: fixes validation errors with vkCmdClearColorImage because that is a transfer operation.
+        // ppp: patch: begin
+        // vkCmdClearColorImage uses transfer access.
         case ResourceState::eStorageRW: return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-// ppp: patch: end
+        // ppp: patch: end
         case ResourceState::eColorAttachmentRead: return VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
         case ResourceState::eColorAttachmentWrite: return VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         case ResourceState::eColorAttachmentRW: return VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -1086,76 +1184,86 @@ static bool ignoreVulkanValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT
 {
     const char* message = pCallbackData->pMessage;
 
-#if 1
-    // We don't have access to this plugin code. And Framegen seems to be working fine. So, we will ingore this message
-    if (strstr(message, "command buffer VkCommandBuffer") && strstr(message, "expects VkImage") && strstr(message, "sl.dlssg.fake-swapchain-buffer")
-        && strstr(message, "to be in layout VK_IMAGE_LAYOUT_PRESENT_SRC_KHR--instead, current layout is VK_IMAGE_LAYOUT_GENERAL"))
-    {
-        return true;
-    }
-
-
-    if (strstr(message, "vkCmdClearColorImage(): WRITE_AFTER_WRITE hazard detected. vkCmdClearColorImage writes to VkImage"))
-    {
-        return true;
-    }
-
+    // Match only the DLSS-G Evaluate hazards seen with this SDK. Keep
+    // validation enabled for the same Vulkan operations on other resources.
     if (strstr(message, "vkCmdCopyImage(): READ_AFTER_WRITE hazard detected. vkCmdCopyImage reads VkImage")
-        && strstr(message, "sl.dlssg.fake-swapchain-buffer")
-        && strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier.")
-        && strstr(message, "The current synchronization allows VK_ACCESS_2_SHADER_READ_BIT|VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, but to prevent this hazard, it must allow VK_ACCESS_2_TRANSFER_READ_BIT accesses at VK_PIPELINE_STAGE_2_COPY_BIT.")
-        )
+        && strstr(message, "[nv.sl.dlss_g.tex2d.fake-swapchain-buffer]")
+        && strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier[nv.ngx.dlssg.Evaluate].")
+        && strstr(message, "it must allow VK_ACCESS_2_TRANSFER_READ_BIT accesses at VK_PIPELINE_STAGE_2_COPY_BIT."))
     {
         return true;
     }
 
     if (strstr(message, "vkCmdCopyImage(): WRITE_AFTER_WRITE hazard detected. vkCmdCopyImage writes to VkImage")
-        && strstr(message, "m_pDLFGOutputs")
-        && strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier.")
-        && strstr(message, "The current synchronization allows VK_ACCESS_2_SHADER_READ_BIT|VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, but to prevent this hazard, it must allow VK_ACCESS_2_TRANSFER_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_COPY_BIT.")
-        )
+        && strstr(message, "[nv.sl.dlss_g.clone.dlfg-output_")
+        && strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier[nv.ngx.dlssg.Evaluate].")
+        && strstr(message, "it must allow VK_ACCESS_2_TRANSFER_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_COPY_BIT."))
     {
         return true;
     }
 
     if (strstr(message, "vkCmdPipelineBarrier(): WRITE_AFTER_WRITE hazard detected. vkCmdPipelineBarrier performs image layout transition on the VkImage")
-        && strstr(message, "which was previously written by vkCmdCopyImage.")
-        && strstr(message, "No sufficient synchronization is present to ensure that a layout transition does not conflict with a prior write (VK_ACCESS_2_TRANSFER_WRITE_BIT) at VK_PIPELINE_STAGE_2_COPY_BIT.")
-        )
+        && strstr(message, "[nv.sl.dlss_g.clone.dlfg-output_")
+        && strstr(message, "which was previously written by vkCmdCopyImage[nv.ngx.dlssg.Evaluate].")
+        && strstr(message, "a prior write (VK_ACCESS_2_TRANSFER_WRITE_BIT) at VK_PIPELINE_STAGE_2_COPY_BIT."))
     {
         return true;
     }
-
 
     if (strstr(message, "vkCmdFillBuffer(): WRITE_AFTER_WRITE hazard detected. vkCmdFillBuffer writes to dstBuffer VkBuffer")
-        && strstr(message, "which was previously written by another vkCmdFillBuffer command.")
-        && strstr(message, "No sufficient synchronization is present to ensure that a write (VK_ACCESS_2_TRANSFER_WRITE_BIT) at VK_PIPELINE_STAGE_2_CLEAR_BIT does not conflict with a prior write of the same type at the same stage.")
-        )
+        && strstr(message, "[nv.ngx.dlssg.resource]")
+        && strstr(message, "which was previously written by another vkCmdFillBuffer[nv.ngx.dlssg.Evaluate] command.")
+        && strstr(message, "a write (VK_ACCESS_2_TRANSFER_WRITE_BIT) at VK_PIPELINE_STAGE_2_CLEAR_BIT does not conflict with a prior write of the same type at the same stage."))
     {
         return true;
     }
 
-    if (strstr(message, "vkQueueSubmit(): pSubmits[0].pSignalSemaphores[1]")
-        && strstr(message, "[SL_present_semaphore]) is being signaled by VkQueue")
-        && strstr(message, "but it may still be in use by VkSwapchainKHR")
-        )
+    // The fake swapchain also appears in an unnamed submission. Keep
+    // named command buffers visible unless they match a specific rule below.
+    if (strstr(message, "vkQueueSubmit2(): pSubmits[0] command buffer VkCommandBuffer ")
+        && strstr(message, " expects VkImage ") && !strstr(message, "] expects VkImage ")
+        && strstr(message, "[nv.sl.dlss_g.tex2d.fake-swapchain-buffer]")
+        && strstr(message, "to be in layout VK_IMAGE_LAYOUT_PRESENT_SRC_KHR--instead, current layout is VK_IMAGE_LAYOUT_GENERAL"))
     {
         return true;
     }
 
-    if (strstr(message, "dlssg.pacer_command_buffer] expects VkImage")
-        && strstr(message, "m_pDLFGOutputs")
-        && strstr(message, "to be in layout VK_IMAGE_LAYOUT_GENERAL--instead, current layout is VK_IMAGE_LAYOUT_UNDEFINED")
-        )
+    // Streamline 2.14.16's DLSS-G pacer transitions only the copy destination.
+    // Suppress this source layout mismatch and recheck it on the next SDK upgrade.
+    if (strstr(message, "[nv.sl.dlss_g.cmdCtx.pacer.command-buffer] expects VkImage")
+        && strstr(message, "[nv.sl.dlss_g.tex2d.fake-swapchain-buffer]")
+        && (strstr(message, "to be in layout VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL--instead, current layout is VK_IMAGE_LAYOUT_PRESENT_SRC_KHR")
+            || strstr(message, "to be in layout VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL--instead, current layout is VK_IMAGE_LAYOUT_GENERAL")))
     {
         return true;
     }
 
-    if (strstr(message, "dlss_g_command_buffer") != 0)
+    // Streamline 2.14.16 reports this mismatch on DLSS-G output clones.
+    // Keep other DLSS-G diagnostics visible and recheck on the next SDK upgrade.
+    if (strstr(message, "[nv.sl.dlss_g.cmdCtx.dlssg.command-buffer] expects VkImage")
+        && strstr(message, "[nv.sl.dlss_g.clone.dlfg-output_")
+        && strstr(message, "to be in layout VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL--instead, current layout is VK_IMAGE_LAYOUT_UNDEFINED"))
     {
         return true;
     }
-#endif
+
+    // NGX Evaluate clears these images after a layout transition or a prior clear.
+    // Keep clear hazards on other resources and outside these two sequences visible.
+    if (strstr(message, "vkCmdClearColorImage(): WRITE_AFTER_WRITE hazard detected. vkCmdClearColorImage writes to VkImage")
+        && strstr(message, "[nv.ngx.dlssg.resource]"))
+    {
+        if (strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier[nv.ngx.dlssg.Evaluate].")
+            && strstr(message, "it must allow VK_ACCESS_2_TRANSFER_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_CLEAR_BIT."))
+        {
+            return true;
+        }
+
+        if (strstr(message, "which was previously written by another vkCmdClearColorImage[nv.ngx.dlssg.Evaluate] command.")
+            && strstr(message, "a write (VK_ACCESS_2_TRANSFER_WRITE_BIT) at VK_PIPELINE_STAGE_2_CLEAR_BIT does not conflict with a prior write of the same type at the same stage."))
+        {
+            return true;
+        }
+    }
 
     // This is a false positive. See: https://app.assembla.com/spaces/rsi-visual-systems/tickets/6619-nxt--validation-errors-loading-high-res-crt-tiles/details
 #if 1
@@ -1167,6 +1275,7 @@ static bool ignoreVulkanValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT
 
     return false;
 }
+// ppp: patch: end
 
 VKAPI_ATTR VkBool32 VKAPI_CALL debugUtilsMessengerCallback(
     VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
@@ -1185,10 +1294,12 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugUtilsMessengerCallback(
         //std::replace(s.begin(), s.end(), '%', ' ');
         //SL_LOG_WARN(s.c_str());
 
+        // ppp: patch: begin
         if (!ignoreVulkanValidationMessage(messageSeverity, messageType, pCallbackData))
         {
             SL_LOG_WARN(pCallbackData->pMessage);
         }
+        // ppp: patch: end
     }
     else if (messageSeverity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         
@@ -1200,10 +1311,12 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugUtilsMessengerCallback(
         std::vector<uint32_t> s_disable = { 0x3936bc0c, 0xd3c27d87, 0x1608dec0, 0xb50452b0, 0x1e8b83b0, 0xe825f293, 0x3cf4c632, 0x15559cd5 };
         if (std::find(s_disable.begin(), s_disable.end(), pCallbackData->messageIdNumber) == s_disable.end())
         {
+            // ppp: patch: begin
             if (!ignoreVulkanValidationMessage(messageSeverity, messageType, pCallbackData))
             {
                 SL_LOG_WARN(pCallbackData->pMessage);
             }
+            // ppp: patch: end
         }
     }
 
@@ -1212,7 +1325,6 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugUtilsMessengerCallback(
     // If you instead want to have calls abort, pass in VK_TRUE and the function will return VK_ERROR_VALIDATION_FAILED_EXT 
     return VK_FALSE;
 }
-// ppp: patch: end
 
 ComputeStatus Vulkan::init(Device device, param::IParameters* params)
 {
@@ -3153,9 +3265,11 @@ ComputeStatus Vulkan::copyResource(CommandList InCmdList, Resource InDstResource
     else
     {
         bool isImageViewForTexture = false, isImageViewTypeStencil = false;
+        // ppp: patch: begin
         // PPP: This is not copying all the array layers (layerCount). 
         // Currently, we are not hitting this code for regular or multi view, for dlss or dlss frame gen, because we have marked our resources as eValidUntilPresent.
         // I am also not sure what the right fix is, copy only the 1 layer or all layers for every view for every tag.
+        // ppp: patch: end
         VkImageCopy copyRegion =
         { 
             { toVkAspectFlags(src->nativeFormat, isImageViewForTexture, isImageViewTypeStencil), 0, 0, 1 },
