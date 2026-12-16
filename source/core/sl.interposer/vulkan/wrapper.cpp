@@ -788,6 +788,29 @@ extern "C"
             sl::getMergedSupportedVkPhysicalDeviceVulkanFeatures((VkBaseOutStructure*)pClientPhysicalDevice13Features, pPhysicalDevice13FeaturesToMerge, (VkBaseOutStructure*)(&supportedPhysicalDevice13Features));
         }
 
+        // ppp: patch: begin
+        // sl.common creates a private data slot for swapchains. Enable the feature
+        // in the existing Vulkan 1.3 or individual feature struct when present.
+        VkPhysicalDevicePrivateDataFeatures privateDataFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIVATE_DATA_FEATURES };
+        if (supportedPhysicalDevice13Features.privateData)
+        {
+            if (pClientPhysicalDevice13Features)
+            {
+                pClientPhysicalDevice13Features->privateData = VK_TRUE;
+            }
+            else if (pClientPrivateDataFeatures)
+            {
+                pClientPrivateDataFeatures->privateData = VK_TRUE;
+            }
+            else
+            {
+                privateDataFeatures.privateData = VK_TRUE;
+                privateDataFeatures.pNext = const_cast<void*>(createInfo.pNext);
+                createInfo.pNext = &privateDataFeatures;
+            }
+        }
+        // ppp: patch: end
+
         uint32_t deviceExtensionCount{};
         VK_CHECK_RI(vkEnumerateDeviceExtensionProperties(physicalDevice, NULL, &deviceExtensionCount, NULL));
         if (deviceExtensionCount == 0)
@@ -812,6 +835,15 @@ extern "C"
                 }
             }
         }
+
+        // ppp: patch: begin
+        // Reflex requests VK_NV_low_latency2 without its required present ID extension.
+        // Enable VK_KHR_present_id after resolving optional plugin extensions.
+        if (requiredSLDeviceExtensionNames.count("VK_NV_low_latency2"))
+        {
+            requiredSLDeviceExtensionNames.emplace(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+        }
+        // ppp: patch: end
 
         std::unordered_set<std::string> unsupportedDeviceExtensionNames(requiredSLDeviceExtensionNames);
         for (const auto& ext : availableDeviceExtensions)
