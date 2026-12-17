@@ -1218,16 +1218,6 @@ static bool ignoreVulkanValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT
         return true;
     }
 
-    // The fake swapchain also appears in an unnamed submission. Keep
-    // named command buffers visible unless they match a specific rule below.
-    if (strstr(message, "vkQueueSubmit2(): pSubmits[0] command buffer VkCommandBuffer ")
-        && strstr(message, " expects VkImage ") && !strstr(message, "] expects VkImage ")
-        && strstr(message, "[nv.sl.dlss_g.tex2d.fake-swapchain-buffer]")
-        && strstr(message, "to be in layout VK_IMAGE_LAYOUT_PRESENT_SRC_KHR--instead, current layout is VK_IMAGE_LAYOUT_GENERAL"))
-    {
-        return true;
-    }
-
     // Streamline 2.14.16's DLSS-G pacer transitions only the copy destination.
     // Suppress this source layout mismatch and recheck it on the next SDK upgrade.
     if (strstr(message, "[nv.sl.dlss_g.cmdCtx.pacer.command-buffer] expects VkImage")
