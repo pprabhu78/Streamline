@@ -1177,96 +1177,6 @@ VkImageUsageFlags toVkImageUsageFlags(ResourceFlags usageFlags)
     return flags;
 }
 
-// ppp: patch: begin
-static bool ignoreVulkanValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
-    VkDebugUtilsMessageTypeFlagsEXT messageType,
-    const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData)
-{
-    const char* message = pCallbackData->pMessage;
-
-    // Match only the DLSS-G Evaluate hazards seen with this SDK. Keep
-    // validation enabled for the same Vulkan operations on other resources.
-    if (strstr(message, "vkCmdCopyImage(): READ_AFTER_WRITE hazard detected. vkCmdCopyImage reads VkImage")
-        && strstr(message, "[nv.sl.dlss_g.tex2d.fake-swapchain-buffer]")
-        && strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier[nv.ngx.dlssg.Evaluate].")
-        && strstr(message, "it must allow VK_ACCESS_2_TRANSFER_READ_BIT accesses at VK_PIPELINE_STAGE_2_COPY_BIT."))
-    {
-        return true;
-    }
-
-    if (strstr(message, "vkCmdCopyImage(): WRITE_AFTER_WRITE hazard detected. vkCmdCopyImage writes to VkImage")
-        && strstr(message, "[nv.sl.dlss_g.clone.dlfg-output_")
-        && strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier[nv.ngx.dlssg.Evaluate].")
-        && strstr(message, "it must allow VK_ACCESS_2_TRANSFER_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_COPY_BIT."))
-    {
-        return true;
-    }
-
-    if (strstr(message, "vkCmdPipelineBarrier(): WRITE_AFTER_WRITE hazard detected. vkCmdPipelineBarrier performs image layout transition on the VkImage")
-        && strstr(message, "[nv.sl.dlss_g.clone.dlfg-output_")
-        && strstr(message, "which was previously written by vkCmdCopyImage[nv.ngx.dlssg.Evaluate].")
-        && strstr(message, "a prior write (VK_ACCESS_2_TRANSFER_WRITE_BIT) at VK_PIPELINE_STAGE_2_COPY_BIT."))
-    {
-        return true;
-    }
-
-    if (strstr(message, "vkCmdFillBuffer(): WRITE_AFTER_WRITE hazard detected. vkCmdFillBuffer writes to dstBuffer VkBuffer")
-        && strstr(message, "[nv.ngx.dlssg.resource]")
-        && strstr(message, "which was previously written by another vkCmdFillBuffer[nv.ngx.dlssg.Evaluate] command.")
-        && strstr(message, "a write (VK_ACCESS_2_TRANSFER_WRITE_BIT) at VK_PIPELINE_STAGE_2_CLEAR_BIT does not conflict with a prior write of the same type at the same stage."))
-    {
-        return true;
-    }
-
-    // Streamline 2.14.16's DLSS-G pacer transitions only the copy destination.
-    // Suppress this source layout mismatch and recheck it on the next SDK upgrade.
-    if (strstr(message, "[nv.sl.dlss_g.cmdCtx.pacer.command-buffer] expects VkImage")
-        && strstr(message, "[nv.sl.dlss_g.tex2d.fake-swapchain-buffer]")
-        && (strstr(message, "to be in layout VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL--instead, current layout is VK_IMAGE_LAYOUT_PRESENT_SRC_KHR")
-            || strstr(message, "to be in layout VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL--instead, current layout is VK_IMAGE_LAYOUT_GENERAL")))
-    {
-        return true;
-    }
-
-    // Streamline 2.14.16 reports this mismatch on DLSS-G output clones.
-    // Keep other DLSS-G diagnostics visible and recheck on the next SDK upgrade.
-    if (strstr(message, "[nv.sl.dlss_g.cmdCtx.dlssg.command-buffer] expects VkImage")
-        && strstr(message, "[nv.sl.dlss_g.clone.dlfg-output_")
-        && strstr(message, "to be in layout VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL--instead, current layout is VK_IMAGE_LAYOUT_UNDEFINED"))
-    {
-        return true;
-    }
-
-    // NGX Evaluate clears these images after a layout transition or a prior clear.
-    // Keep clear hazards on other resources and outside these two sequences visible.
-    if (strstr(message, "vkCmdClearColorImage(): WRITE_AFTER_WRITE hazard detected. vkCmdClearColorImage writes to VkImage")
-        && strstr(message, "[nv.ngx.dlssg.resource]"))
-    {
-        if (strstr(message, "which was previously written during an image layout transition initiated by vkCmdPipelineBarrier[nv.ngx.dlssg.Evaluate].")
-            && strstr(message, "it must allow VK_ACCESS_2_TRANSFER_WRITE_BIT accesses at VK_PIPELINE_STAGE_2_CLEAR_BIT."))
-        {
-            return true;
-        }
-
-        if (strstr(message, "which was previously written by another vkCmdClearColorImage[nv.ngx.dlssg.Evaluate] command.")
-            && strstr(message, "a write (VK_ACCESS_2_TRANSFER_WRITE_BIT) at VK_PIPELINE_STAGE_2_CLEAR_BIT does not conflict with a prior write of the same type at the same stage."))
-        {
-            return true;
-        }
-    }
-
-    // This is a false positive. See: https://app.assembla.com/spaces/rsi-visual-systems/tickets/6619-nxt--validation-errors-loading-high-res-crt-tiles/details
-#if 1
-    if (strstr(pCallbackData->pMessage, "PageTexture"))
-    {
-        return true;
-    }
-#endif
-
-    return false;
-}
-// ppp: patch: end
-
 VKAPI_ATTR VkBool32 VKAPI_CALL debugUtilsMessengerCallback(
     VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
     VkDebugUtilsMessageTypeFlagsEXT messageType,
@@ -1285,10 +1195,8 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugUtilsMessengerCallback(
         //SL_LOG_WARN(s.c_str());
 
         // ppp: patch: begin
-        if (!ignoreVulkanValidationMessage(messageSeverity, messageType, pCallbackData))
-        {
-            SL_LOG_WARN(pCallbackData->pMessage);
-        }
+        // NXT filters both the direct Vulkan message and this forwarded copy.
+        SL_LOG_WARN("%s", pCallbackData->pMessage);
         // ppp: patch: end
     }
     else if (messageSeverity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
@@ -1302,10 +1210,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugUtilsMessengerCallback(
         if (std::find(s_disable.begin(), s_disable.end(), pCallbackData->messageIdNumber) == s_disable.end())
         {
             // ppp: patch: begin
-            if (!ignoreVulkanValidationMessage(messageSeverity, messageType, pCallbackData))
-            {
-                SL_LOG_WARN(pCallbackData->pMessage);
-            }
+            // SL_LOG_ERROR asserts in Debug with a debugger attached before NXT can
+            // filter the message. SL_LOG_WARN routes it through NXT's warning filter.
+            SL_LOG_WARN("%s", pCallbackData->pMessage);
             // ppp: patch: end
         }
     }
@@ -1386,6 +1293,11 @@ ComputeStatus Vulkan::init(Device device, param::IParameters* params)
     }
     #endif
 
+    // ppp: patch: begin
+    // NXT registers its own Vulkan debug messenger. Registering another
+    // here would report the same validation errors twice in NXT's console,
+    // since NXT also intercepts Streamline's log messages.
+    /*
     if(m_idt.CreateDebugUtilsMessengerEXT)
     {
         // The report flags determine what type of messages for the layers will be displayed
@@ -1399,6 +1311,8 @@ ComputeStatus Vulkan::init(Device device, param::IParameters* params)
         debugUtilsMessengerCI.pfnUserCallback = debugUtilsMessengerCallback;
         m_idt.CreateDebugUtilsMessengerEXT(m_instance, &debugUtilsMessengerCI, nullptr, &m_debugUtilsMessenger);
     }
+    */
+    // ppp: patch: end
 
     VkSamplerCreateInfo samplerCreateInfo = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     samplerCreateInfo.unnormalizedCoordinates = VK_FALSE;
