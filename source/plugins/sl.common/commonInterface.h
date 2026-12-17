@@ -618,8 +618,10 @@ private:
         {
             if (mustSetEachFrame)
             {
-                // This can really spam the log due to changing frame index
-                SL_LOG_ERROR_ONCE( "Unable to find '%s' constants for frame %u - id %u - using last set for frame %u - this needs to be fixed if occurring every frame", m_name.c_str(), ev.frame, ev.id, item->frames[item->lastIndex].frame);
+                // ppp: patch: begin
+                // Log each fallback so we can tell which frames and viewports missed required constants.
+                SL_LOG_ERROR("Unable to find '%s' constants for frame %u - id %u - using last set for frame %u - this needs to be fixed if occurring every frame", m_name.c_str(), ev.frame, ev.id, item->frames[item->lastIndex].frame);
+                // ppp: patch: end
             }
             else
             {
